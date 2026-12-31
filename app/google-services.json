@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "769327850844",
+    "firebase_url": "https://parentalcontrol-1e08a-default-rtdb.europe-west1.firebasedatabase.app",
+    "project_id": "parentalcontrol-1e08a",
+    "storage_bucket": "parentalcontrol-1e08a.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:769327850844:android:00643586d933b68f2e0d99",
+        "android_client_info": {
+          "package_name": "com.pgkchamps.parentalcontrol"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBboLJUvIGiyEJRx_GYQk_V4I2XBGlmxck"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
