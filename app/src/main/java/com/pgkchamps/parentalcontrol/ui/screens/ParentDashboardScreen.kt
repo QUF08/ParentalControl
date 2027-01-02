@@ -702,23 +702,30 @@ private fun ParentSettingsTab(
                     }
 
                     val release = state.latestRelease
-                    if (release != null && release.versionCode > BuildConfig.VERSION_CODE) {
+                    if (release != null) {
+                        val isNewerForParent = release.versionCode > BuildConfig.VERSION_CODE
                         Text(
-                            "Доступен релиз ${release.tagName}",
-                            color = SuccessGreen,
+                            text = if (isNewerForParent) {
+                                "Доступен новый релиз: ${release.tagName}"
+                            } else {
+                                "Последний релиз на GitHub: ${release.tagName}"
+                            },
+                            color = if (isNewerForParent) SuccessGreen else MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.Medium
                         )
                         Button(
                             onClick = { viewModel.sendUpdateToChild() },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Тихо обновить телефон ребёнка")
+                            Text("Тихо обновить телефон ребёнка (${release.tagName})")
                         }
-                        OutlinedButton(
-                            onClick = { viewModel.updateThisParentPhone() },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Обновить это приложение (Родитель)")
+                        if (isNewerForParent) {
+                            OutlinedButton(
+                                onClick = { viewModel.updateThisParentPhone() },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Обновить это приложение (Родитель)")
+                            }
                         }
                     }
                 }
