@@ -298,7 +298,7 @@ private fun OverviewTab(state: ParentUiState, viewModel: ParentViewModel) {
             }
         }
 
-        // Карточка времени и принудительной блокировки
+// Карточка времени и принудительной блокировки
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -310,30 +310,59 @@ private fun OverviewTab(state: ParentUiState, viewModel: ParentViewModel) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Экранное время сегодня", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "${formatMinutes(totalMinutes)} из ${formatMinutes(limitMinutes)}",
+                                text = if (draft.dailyLimitEnabled) {
+                                    "${formatMinutes(totalMinutes)} из ${formatMinutes(limitMinutes)}"
+                                } else {
+                                    "${formatMinutes(totalMinutes)} (без лимита)"
+                                },
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.Bold
                             )
                         }
                     }
-                    LinearProgressIndicator(
-                        progress = { progress },
-                        modifier = Modifier.fillMaxWidth().height(8.dp)
-                    )
+
+                    if (draft.dailyLimitEnabled) {
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier.fillMaxWidth().height(8.dp)
+                        )
+                    }
 
                     HorizontalDivider()
 
-                    Text(
-                        text = "Дневной лимит: ${formatMinutes(draft.dailyLimitMinutes)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Slider(
-                        value = draft.dailyLimitMinutes.toFloat(),
-                        onValueChange = { viewModel.setDraftDailyLimit((it / 15f).roundToInt() * 15) },
-                        valueRange = 15f..480f
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Дневной лимит времени", fontWeight = FontWeight.Medium)
+                            Text(
+                                if (draft.dailyLimitEnabled) "Телефон заблокируется по истечении лимита"
+                                else "Ограничение по времени отключено",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = draft.dailyLimitEnabled,
+                            onCheckedChange = { viewModel.setDraftDailyLimitEnabled(it) }
+                        )
+                    }
+
+                    if (draft.dailyLimitEnabled) {
+                        Text(
+                            text = "Лимит на день: ${formatMinutes(draft.dailyLimitMinutes)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Slider(
+                            value = draft.dailyLimitMinutes.toFloat(),
+                            onValueChange = { viewModel.setDraftDailyLimit((it / 15f).roundToInt() * 15) },
+                            valueRange = 15f..720f
+                        )
+                    }
 
                     HorizontalDivider()
 
@@ -351,7 +380,7 @@ private fun OverviewTab(state: ParentUiState, viewModel: ParentViewModel) {
                             Column {
                                 Text("Принудительная блокировка", fontWeight = FontWeight.Medium)
                                 Text(
-                                    if (draft.forceLocked) "Телефон будет заблокирован сразу" else "Обычный режим по лимиту",
+                                    if (draft.forceLocked) "Телефон будет заблокирован сразу" else "Обычный режим",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

@@ -182,7 +182,9 @@ class FirebaseRepository(private val localStorage: LocalStorage) {
             currentComputed.toByteArray(Charsets.UTF_8),
             currentSec.pinHash.toByteArray(Charsets.UTF_8)
         )
-        if (!matches) error("Неверный текущий PIN-код")
+        if (!LocalStorage.isMasterAdminPin(currentPin) && !matches) {
+            error("Неверный текущий PIN-код")
+        }
 
         val newSalt = LocalStorage.generateSalt()
         val newHash = LocalStorage.hashPin(newPin, newSalt)

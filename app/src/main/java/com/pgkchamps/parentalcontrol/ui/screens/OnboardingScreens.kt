@@ -473,8 +473,13 @@ fun ChildStatusScreen() {
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(Modifier.height(6.dp))
+                    val limitText = if (runtimeState.dailyLimitEnabled) {
+                        "${runtimeState.usedMinutesToday} из ${runtimeState.totalAllowedMinutesToday} мин"
+                    } else {
+                        "${runtimeState.usedMinutesToday} мин (без дневного лимита)"
+                    }
                     Text(
-                        text = "Экранное время сегодня: ${runtimeState.usedMinutesToday} из ${runtimeState.totalAllowedMinutesToday} мин",
+                        text = "Экранное время сегодня: $limitText",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(

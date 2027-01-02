@@ -157,6 +157,11 @@ class ParentViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(draftSettings = it.draftSettings.copy(dailyLimitMinutes = minutes.coerceIn(15, 720)))
         }
     }
+    fun setDraftDailyLimitEnabled(enabled: Boolean) {
+        _uiState.update {
+            it.copy(draftSettings = it.draftSettings.copy(dailyLimitEnabled = enabled))
+        }
+    }
 
     fun setDraftForceLocked(locked: Boolean) {
         _uiState.update {

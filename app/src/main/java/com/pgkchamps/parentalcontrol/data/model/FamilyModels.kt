@@ -51,6 +51,7 @@ data class SecurityConfig(
 @Keep
 @IgnoreExtraProperties
 data class FamilySettings(
+    val dailyLimitEnabled: Boolean = true,
     val dailyLimitMinutes: Int = 120,
     val extraMinutesToday: Int = 0,
     val extraMinutesDate: String = "",

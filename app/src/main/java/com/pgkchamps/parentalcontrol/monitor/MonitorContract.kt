@@ -83,6 +83,7 @@ data class ChildRuntimeState(
     val isDeviceOwner: Boolean = false,
     val isKioskLocked: Boolean = false,
     val lockReason: String = "",
+    val dailyLimitEnabled: Boolean = true,
     val usedMinutesToday: Int = 0,
     val totalAllowedMinutesToday: Int = 120,
     val allowedLockPackages: List<String> = emptyList(),

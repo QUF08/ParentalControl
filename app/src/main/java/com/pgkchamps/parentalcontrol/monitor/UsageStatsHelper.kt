@@ -1,12 +1,14 @@
 package com.pgkchamps.parentalcontrol.monitor
 
 import android.app.AppOpsManager
+import android.app.KeyguardManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.os.PowerManager
 import android.os.Process
 import com.pgkchamps.parentalcontrol.data.model.AppUsageStat
 import com.pgkchamps.parentalcontrol.data.model.InstalledAppMeta
@@ -18,6 +20,9 @@ class UsageStatsHelper(context: Context) {
     private val appContext = context.applicationContext
     private val usageStatsManager =
         appContext.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+    private val powerManager = appContext.getSystemService(Context.POWER_SERVICE) as PowerManager
+    private val keyguardManager =
+        appContext.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
     private val packageManager = appContext.packageManager
 
     fun hasUsageStatsPermission(): Boolean {
@@ -31,7 +36,9 @@ class UsageStatsHelper(context: Context) {
     }
 
     /**
-     * Точный расчёт экранного времени за текущие сутки (с 00:00) через UsageEvents.
+     * Точный расчёт реального экранного времени за текущие сутки (с 00:00).
+     * Закрывает активные сессии при выключении/блокировке экрана и при переходе в любой
+     * другой пакет (включая лаунчер при выгрузке приложения из оперативки).
      */
     fun getTodayUsageStats(): Map<String, AppUsageStat> {
         if (!hasUsageStatsPermission()) return emptyMap()
@@ -45,44 +52,82 @@ class UsageStatsHelper(context: Context) {
         }.timeInMillis
 
         val excluded = getExcludedPackagesForTimeLimit()
-        val activeStart = mutableMapOf<String, Long>()
+        val resumedComponents = mutableMapOf<String, MutableSet<String>>()
+        val activeSessionStart = mutableMapOf<String, Long>()
         val accumulatedMillis = mutableMapOf<String, Long>()
         val lastUsedMap = mutableMapOf<String, Long>()
+
+        fun closePackageSession(pkg: String, timestamp: Long) {
+            val start = activeSessionStart.remove(pkg)
+            resumedComponents.remove(pkg)
+            if (start != null && timestamp > start && pkg !in excluded) {
+                accumulatedMillis[pkg] = (accumulatedMillis[pkg] ?: 0L) + (timestamp - start)
+                lastUsedMap[pkg] = timestamp
+            }
+        }
+
+        fun closeAllSessions(timestamp: Long) {
+            activeSessionStart.keys.toList().forEach { pkg ->
+                closePackageSession(pkg, timestamp)
+            }
+        }
 
         val events = usageStatsManager.queryEvents(startOfDay, now)
         val event = UsageEvents.Event()
 
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
-            val pkg = event.packageName ?: continue
-            if (pkg in excluded) continue
+            val ts = event.timeStamp
 
             when (event.eventType) {
-                UsageEvents.Event.ACTIVITY_RESUMED -> {
-                    activeStart[pkg] = event.timeStamp
-                    lastUsedMap[pkg] = event.timeStamp
+                UsageEvents.Event.SCREEN_NON_INTERACTIVE,
+                UsageEvents.Event.KEYGUARD_SHOWN,
+                UsageEvents.Event.DEVICE_SHUTDOWN -> {
+                    closeAllSessions(ts)
                 }
-                UsageEvents.Event.ACTIVITY_PAUSED,
-                UsageEvents.Event.ACTIVITY_STOPPED -> {
-                    val start = activeStart.remove(pkg)
-                    if (start != null && event.timeStamp > start) {
-                        accumulatedMillis[pkg] = (accumulatedMillis[pkg] ?: 0L) + (event.timeStamp - start)
-                        lastUsedMap[pkg] = event.timeStamp
+
+                UsageEvents.Event.ACTIVITY_RESUMED -> {
+                    val pkg = event.packageName ?: continue
+                    // Переход в ЛЮБОЙ другой пакет (даже в лаунчер / экран блокировки) закрывает предыдущий
+                    activeSessionStart.keys
+                        .filter { it != pkg }
+                        .forEach { otherPkg -> closePackageSession(otherPkg, ts) }
+
+                    if (pkg !in excluded) {
+                        val componentKey = event.className ?: ""
+                        resumedComponents.getOrPut(pkg) { mutableSetOf() }.add(componentKey)
+                        if (pkg !in activeSessionStart) {
+                            activeSessionStart[pkg] = ts
+                        }
+                        lastUsedMap[pkg] = ts
+                    }
+                }
+
+                UsageEvents.Event.ACTIVITY_PAUSED -> {
+                    val pkg = event.packageName ?: continue
+                    if (pkg in excluded) continue
+                    val componentKey = event.className ?: ""
+                    val components = resumedComponents[pkg]
+                    components?.remove(componentKey)
+                    if (components == null || components.isEmpty()) {
+                        closePackageSession(pkg, ts)
                     }
                 }
             }
         }
 
-        // Если приложение открыто прямо сейчас — добавляем время до текущего момента
-        activeStart.forEach { (pkg, start) ->
-            if (now > start) {
-                accumulatedMillis[pkg] = (accumulatedMillis[pkg] ?: 0L) + (now - start)
-                lastUsedMap[pkg] = now
+        // Хвост до текущего момента добавляем только если экран реально включён и разблокирован
+        if (powerManager.isInteractive && !keyguardManager.isKeyguardLocked) {
+            activeSessionStart.forEach { (pkg, start) ->
+                if (pkg !in excluded && now > start) {
+                    accumulatedMillis[pkg] = (accumulatedMillis[pkg] ?: 0L) + (now - start)
+                    lastUsedMap[pkg] = now
+                }
             }
         }
 
         return accumulatedMillis
-            .filterValues { it >= 10_000L } // отсекаем шум меньше 10 секунд
+            .filterValues { it >= 10_000L }
             .mapValues { (pkg, millis) ->
                 AppUsageStat(
                     packageName = pkg,
@@ -99,9 +144,6 @@ class UsageStatsHelper(context: Context) {
         return (totalMillis / 60_000L).toInt()
     }
 
-    /**
-     * Список всех приложений с иконкой запуска в меню для панели Родителя.
-     */
     fun getLaunchableApps(): List<InstalledAppMeta> {
         val launcherIntent = Intent(Intent.ACTION_MAIN).apply {
             addCategory(Intent.CATEGORY_LAUNCHER)

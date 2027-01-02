@@ -300,16 +300,30 @@ class ChildMonitorService : Service() {
             val extraToday = if (settings.extraMinutesDate == today) settings.extraMinutesToday else 0
             val allowedMinutes = settings.dailyLimitMinutes + extraToday
 
-            val shouldLock = settings.forceLocked || (usedMinutes >= allowedMinutes)
+            val shouldLock = settings.forceLocked ||
+                    (settings.dailyLimitEnabled && usedMinutes >= allowedMinutes)
             val lockReason = when {
                 settings.forceLocked -> "Заблокировано родителем"
-                usedMinutes >= allowedMinutes -> "Дневной лимит ($allowedMinutes мин) исчерпан"
+                settings.dailyLimitEnabled && usedMinutes >= allowedMinutes ->
+                    "Дневной лимит ($allowedMinutes мин) исчерпан"
                 else -> ""
             }
 
             val allowedLockPackages = (settings.lockScreenAllowedPackages + MonitorContract.DEFAULT_LOCK_WHITELIST).distinct()
             policyHelper.configureLockTask(allowedLockPackages)
             policyHelper.setStatusBarDisabled(shouldLock)
+
+            MonitorStateHolder.update {
+                it.copy(
+                    isKioskLocked = shouldLock,
+                    lockReason = lockReason,
+                    dailyLimitEnabled = settings.dailyLimitEnabled,
+                    usedMinutesToday = usedMinutes,
+                    totalAllowedMinutesToday = allowedMinutes,
+                    allowedLockPackages = allowedLockPackages,
+                    lastSyncTimestamp = now
+                )
+            }
 
             MonitorStateHolder.update {
                 it.copy(
