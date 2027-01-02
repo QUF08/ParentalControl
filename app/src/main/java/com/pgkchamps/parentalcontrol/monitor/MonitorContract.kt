@@ -14,15 +14,10 @@ object MonitorContract {
     const val EXTRA_IS_SETTINGS_GUARD = "extra_is_settings_guard"
     const val EXTRA_IS_INSTALL_GUARD = "extra_is_install_guard"
 
-    /**
-     * Укажи сюда свой репозиторий в формате "никнейм/название-репозитория"
-     * Например: "ivanov/ParentalControl"
-     */
     const val GITHUB_REPO = "QUF08/ParentalControl"
 
     const val PLAY_STORE_PACKAGE = "com.android.vending"
 
-    /** Системные Настройки и центры безопасности Realme, защищённые PIN-кодом */
     val SETTINGS_GUARD_PACKAGES = setOf(
         "com.android.settings",
         "com.oplus.securitypermission",
@@ -31,7 +26,6 @@ object MonitorContract {
         "com.coloros.safecenter"
     )
 
-    /** Системные установщики APK и пакетов, требующие 15-минутной сессии разрешения */
     val INSTALLER_GUARD_PACKAGES = setOf(
         "com.android.packageinstaller",
         "com.google.android.packageinstaller",
@@ -39,7 +33,6 @@ object MonitorContract {
         "com.coloros.appmanager"
     )
 
-    /** Пакеты подэкранов Настроек, переход в которые НЕ сбрасывает одноразовый доступ */
     val SETTINGS_INTERNAL_PACKAGES = SETTINGS_GUARD_PACKAGES + setOf(
         "com.android.permissioncontroller",
         "com.google.android.permissioncontroller",
@@ -54,25 +47,31 @@ object MonitorContract {
         "com.android.systemui"
     )
 
-    /** Системные компоненты, которые нельзя блокировать (звонки, шторка статуса) */
+    /** Системные компоненты, которые нельзя блокировать (звонки, шторка, диалоги прав) */
     val SAFE_SYSTEM_PACKAGES = setOf(
         "com.android.systemui",
         "com.android.incallui",
         "com.android.server.telecom",
         "com.google.android.dialer",
         "com.android.dialer",
-        "com.android.phone"
+        "com.android.phone",
+        "com.android.permissioncontroller",
+        "com.google.android.permissioncontroller"
     )
 
-    /** Пакеты, разрешённые на экране блокировки по умолчанию (Телефон, Камера, Галерея Realme/Android) */
+    /** Пакеты, разрешённые на экране блокировки по умолчанию (Телефон, Контакты, Камера, Галерея) */
     val DEFAULT_LOCK_WHITELIST = listOf(
         "com.google.android.dialer",
         "com.android.dialer",
+        "com.google.android.contacts",
         "com.android.contacts",
+        "com.oplus.contacts",
+        "com.coloros.contacts",
         "com.oplus.camera",
         "com.oppo.camera",
         "com.android.camera",
         "com.coloros.gallery3d",
+        "com.oplus.gallery3d",
         "com.oneplus.gallery",
         "com.google.android.apps.photos"
     )
@@ -87,6 +86,9 @@ data class ChildRuntimeState(
     val usedMinutesToday: Int = 0,
     val totalAllowedMinutesToday: Int = 120,
     val allowedLockPackages: List<String> = emptyList(),
+    val currentForegroundPackage: String = "",
+    val isLockScreenVisible: Boolean = false,
+    val lastAllowedAppLaunchAt: Long = 0L,
     val lastSyncTimestamp: Long = 0L
 )
 

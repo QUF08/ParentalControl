@@ -44,6 +44,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -63,11 +64,15 @@ class ChildMonitorService : Service() {
     private var screenOffReceiver: BroadcastReceiver? = null
     private var packageAddedReceiver: BroadcastReceiver? = null
 
-    private var lastAppliedVersionUpdate = 0
+    private var lastAppliedUpdateRequestAt = 0L
     private var lastStatsUploadMs = 0L
     private var lastAppsUploadMs = 0L
     private var lastDnsCheckMs = 0L
+    private var lastCommandsPollMs = 0L
     private var lastKnownSessionState: Boolean? = null
+    private var lastLockTaskPackages: List<String>? = null
+    private var lastStatusBarDisabled: Boolean? = null
+    private var wasKioskLocked = false
     private val handledApprovedRequestIds = mutableSetOf<String>()
 
     override fun onCreate() {
@@ -125,7 +130,6 @@ class ChildMonitorService : Service() {
     }
 
     private fun registerSecurityReceivers() {
-        // Сброс одноразового доступа к Настройкам при блокировке экрана
         val screenReceiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 if (intent?.action == Intent.ACTION_SCREEN_OFF) {
@@ -141,14 +145,12 @@ class ChildMonitorService : Service() {
             ContextCompat.RECEIVER_EXPORTED
         )
 
-        // Страховка: перехват установки любого нового пакета
         val pkgReceiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 if (intent?.action != Intent.ACTION_PACKAGE_ADDED) return
                 val addedPkg = intent.data?.schemeSpecificPart ?: return
                 val isReplacing = intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)
 
-                // Обновление уже установленного приложения разрешаем всегда
                 if (isReplacing) {
                     localStorage.addKnownPackage(addedPkg)
                     return
@@ -215,32 +217,35 @@ class ChildMonitorService : Service() {
         val familyId = localStorage.getFamilyId() ?: return
 
         serviceScope.launch {
-            repository.ensureSignedIn()
+            val authResult = repository.ensureSignedIn()
+            if (authResult.isFailure) {
+                Log.e(TAG, "ensureSignedIn failed", authResult.exceptionOrNull())
+            }
 
             launch {
                 repository.observeSecurityConfig(familyId)
+                    .retryWhen { _, _ -> delay(5_000L); true }
                     .catch { Log.e(TAG, "observeSecurityConfig error", it) }
-                    .collect { /* LocalStorage обновляется внутри потока */ }
+                    .collect { }
             }
 
             launch {
                 repository.observeSettings(familyId)
+                    .retryWhen { _, _ -> delay(5_000L); true }
                     .catch { Log.e(TAG, "observeSettings error", it) }
-                    .collect { settings ->
-                        applySettings(settings)
-                    }
+                    .collect { settings -> applySettings(settings) }
             }
 
             launch {
                 repository.observeCommands(familyId)
+                    .retryWhen { _, _ -> delay(5_000L); true }
                     .catch { Log.e(TAG, "observeCommands error", it) }
-                    .collect { commands ->
-                        handleParentCommands(familyId, commands)
-                    }
+                    .collect { commands -> handleParentCommands(familyId, commands) }
             }
 
             launch {
                 repository.observeRequests(familyId)
+                    .retryWhen { _, _ -> delay(5_000L); true }
                     .catch { Log.e(TAG, "observeRequests error", it) }
                     .collect { requests ->
                         requests
@@ -292,7 +297,15 @@ class ChildMonitorService : Service() {
             // 3. Самовосстановление AccessibilityService
             ensureAccessibilityServiceEnabled()
 
-            // 4. Оценка экранного времени
+            // 4. Резервный опрос команд раз в 60 секунд (если сокет Firebase заснул на Realme UI)
+            if (familyId != null && (now - lastCommandsPollMs > 60_000L)) {
+                lastCommandsPollMs = now
+                repository.fetchCommandsOnce(familyId).onSuccess { commands ->
+                    handleParentCommands(familyId, commands)
+                }
+            }
+
+            // 5. Оценка экранного времени
             val settings = localStorage.getCachedSettings()
             val stats = usageStatsHelper.getTodayUsageStats()
             val usedMinutes = usageStatsHelper.getTotalMinutesUsed(stats)
@@ -310,9 +323,16 @@ class ChildMonitorService : Service() {
             }
 
             val allowedLockPackages = (settings.lockScreenAllowedPackages + MonitorContract.DEFAULT_LOCK_WHITELIST).distinct()
-            policyHelper.configureLockTask(allowedLockPackages)
-            policyHelper.setStatusBarDisabled(shouldLock)
+            if (allowedLockPackages != lastLockTaskPackages) {
+                lastLockTaskPackages = allowedLockPackages
+                policyHelper.configureLockTask(allowedLockPackages)
+            }
+            if (shouldLock != lastStatusBarDisabled) {
+                lastStatusBarDisabled = shouldLock
+                policyHelper.setStatusBarDisabled(shouldLock)
+            }
 
+            val prevRuntime = MonitorStateHolder.state.value
             MonitorStateHolder.update {
                 it.copy(
                     isKioskLocked = shouldLock,
@@ -325,28 +345,28 @@ class ChildMonitorService : Service() {
                 )
             }
 
-            MonitorStateHolder.update {
-                it.copy(
-                    isKioskLocked = shouldLock,
-                    lockReason = lockReason,
-                    usedMinutesToday = usedMinutes,
-                    totalAllowedMinutesToday = allowedMinutes,
-                    allowedLockPackages = allowedLockPackages,
-                    lastSyncTimestamp = now
-                )
-            }
-
+            // Не перебиваем открытые разрешённые приложения (Камера, Телефон, Галерея)!
             if (shouldLock && powerManager.isInteractive) {
-                bringLockScreenToFront()
-            }
+                val allowedSet = (allowedLockPackages + MonitorContract.SAFE_SYSTEM_PACKAGES + packageName).toSet()
+                val fgPkg = prevRuntime.currentForegroundPackage
+                val inGraceAfterLaunch = (now - prevRuntime.lastAllowedAppLaunchAt) < 4_000L
+                val isInsideAllowedApp = prevRuntime.isLockScreenVisible ||
+                        inGraceAfterLaunch ||
+                        (fgPkg.isNotBlank() && fgPkg in allowedSet)
 
-            // 5. Выгрузка статистики в Firebase каждые 30 секунд
+                if (!wasKioskLocked || !isInsideAllowedApp) {
+                    bringLockScreenToFront()
+                }
+            }
+            wasKioskLocked = shouldLock
+
+            // 6. Выгрузка статистики в Firebase каждые 30 секунд
             if (familyId != null && (now - lastStatsUploadMs > 30_000L)) {
                 lastStatsUploadMs = now
                 repository.uploadDailyUsageStats(familyId, stats, today)
             }
 
-            // 6. Выгрузка списка установленных приложений каждые 10 минут
+            // 7. Выгрузка списка установленных приложений каждые 10 минут
             if (familyId != null && (now - lastAppsUploadMs > 600_000L)) {
                 lastAppsUploadMs = now
                 val apps = usageStatsHelper.getLaunchableApps()
@@ -378,10 +398,18 @@ class ChildMonitorService : Service() {
 
     private fun applySettings(settings: FamilySettings) {
         val allowed = (settings.lockScreenAllowedPackages + MonitorContract.DEFAULT_LOCK_WHITELIST).distinct()
-        policyHelper.configureLockTask(allowed)
+        if (allowed != lastLockTaskPackages) {
+            lastLockTaskPackages = allowed
+            policyHelper.configureLockTask(allowed)
+        }
         if (settings.forceLocked) {
-            policyHelper.setStatusBarDisabled(true)
-            bringLockScreenToFront()
+            if (lastStatusBarDisabled != true) {
+                lastStatusBarDisabled = true
+                policyHelper.setStatusBarDisabled(true)
+            }
+            if (!MonitorStateHolder.state.value.isLockScreenVisible) {
+                bringLockScreenToFront()
+            }
         }
     }
 
@@ -397,10 +425,14 @@ class ChildMonitorService : Service() {
 
         if (commands.updateApkUrl.isNotBlank() &&
             commands.updateVersionCode > BuildConfig.VERSION_CODE &&
-            commands.updateVersionCode != lastAppliedVersionUpdate
+            commands.updateRequestedAt != lastAppliedUpdateRequestAt
         ) {
-            lastAppliedVersionUpdate = commands.updateVersionCode
+            lastAppliedUpdateRequestAt = commands.updateRequestedAt
             updateManager.downloadAndInstallSilently(commands.updateApkUrl)
+                .onFailure { err ->
+                    Log.e(TAG, "Silent update failed", err)
+                    lastAppliedUpdateRequestAt = 0L
+                }
         }
     }
 

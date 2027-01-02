@@ -41,6 +41,14 @@ class ChildAccessibilityService : AccessibilityService() {
         }
 
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+
+        MonitorStateHolder.update {
+            it.copy(
+                currentForegroundPackage = pkg,
+                isLockScreenVisible = (pkg == packageName)
+            )
+        }
+
         if (pkg == packageName) return
 
         val isKeyboard = isKeyboardPackage(pkg)
@@ -93,7 +101,9 @@ class ChildAccessibilityService : AccessibilityService() {
 
         // 3. Режим жёсткой блокировки (Kiosk / LockTask): разрешён только белый список
         if (runtimeState.isKioskLocked) {
-            val allowed = (settings.lockScreenAllowedPackages + MonitorContract.DEFAULT_LOCK_WHITELIST).toSet()
+            val allowed = (settings.lockScreenAllowedPackages +
+                    MonitorContract.DEFAULT_LOCK_WHITELIST +
+                    MonitorContract.SAFE_SYSTEM_PACKAGES).toSet()
             if (pkg !in allowed && !localStorage.hasTemporaryAccess(pkg)) {
                 launchLockScreen()
             }

@@ -140,12 +140,18 @@ class LockScreenActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        MonitorStateHolder.update { it.copy(isLockScreenVisible = true) }
         if (!MonitorStateHolder.state.value.isKioskLocked) {
             stopLockTaskSafely()
             finish()
         } else {
             enterLockTaskIfPermitted()
         }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        MonitorStateHolder.update { it.copy(isLockScreenVisible = false) }
     }
 
     private fun enterLockTaskIfPermitted() {
@@ -448,7 +454,16 @@ private fun LockScreenContent(
                                 .clickable {
                                     context.packageManager
                                         .getLaunchIntentForPackage(app.packageName)
-                                        ?.let { context.startActivity(it) }
+                                        ?.let { launchIntent ->
+                                            launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            MonitorStateHolder.update {
+                                                it.copy(
+                                                    currentForegroundPackage = app.packageName,
+                                                    lastAllowedAppLaunchAt = System.currentTimeMillis()
+                                                )
+                                            }
+                                            context.startActivity(launchIntent)
+                                        }
                                 }
                                 .padding(8.dp)
                         ) {

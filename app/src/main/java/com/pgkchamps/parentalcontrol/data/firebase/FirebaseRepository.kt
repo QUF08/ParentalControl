@@ -268,6 +268,10 @@ class FirebaseRepository(private val localStorage: LocalStorage) {
         ref.addValueEventListener(listener)
         awaitClose { ref.removeEventListener(listener) }
     }
+    suspend fun fetchCommandsOnce(familyId: String): Result<ParentCommands> = safeCall {
+        val snapshot = familyRef(familyId).child(NODE_COMMANDS).get().await()
+        snapshot.getValue(ParentCommands::class.java) ?: ParentCommands()
+    }
 
     suspend fun sendReleaseControlCommand(familyId: String): Result<Unit> = safeCall {
         val updates = mapOf(
